@@ -35,7 +35,7 @@ export async function listSnapshots(c: SyncCfg): Promise<SnapshotFile[]> {
 export async function restoreSnapshot(c: SyncCfg, name: string): Promise<number> {
   const { content } = await call<{ content: string }>(c, { action: "snapshot_get", name });
   const snap = JSON.parse(content);
-  if (snap?.version !== 1 || !snap.tables) throw new Error("Not a Haul snapshot");
+  if (snap?.version !== 1 || !snap.tables) throw new Error("Not a FleetLine snapshot");
   await takeSnapshot(c); // safety net for the undo
   const d = await openDb();
   const now = nowISO();

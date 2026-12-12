@@ -24,7 +24,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ github.ref_name }}
-          releaseName: "Haul ${{ github.ref_name }}"
+          releaseName: "FleetLine ${{ github.ref_name }}"
           releaseBody: "See the app's update prompt for details."
           releaseDraft: false
           uploadUpdaterJson: true

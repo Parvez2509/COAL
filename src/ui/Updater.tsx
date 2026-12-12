@@ -35,7 +35,7 @@ export default function Updater() {
   return (
     <Modal title="Update available" onClose={() => { if (!busy) setUpdate(null); }} width={440}>
       <p className="modal-p">
-        Haul <b>{update.version}</b> is ready (you have {update.currentVersion}). Your data stays as it is; the app restarts to finish.
+        FleetLine <b>{update.version}</b> is ready (you have {update.currentVersion}). Your data stays as it is; the app restarts to finish.
       </p>
       {update.body && <p className="modal-p" style={{ whiteSpace: "pre-wrap", opacity: 0.8 }}>{update.body}</p>}
       {busy && <p className="modal-p">Downloading… {pct}%</p>}

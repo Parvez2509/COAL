@@ -1,6 +1,6 @@
 [package]
 name = "haul"
-version = "0.2.0"
+version = "0.2.1"
 description = "Haul - truck freight, payments and party ledger"
 edition = "2021"
 

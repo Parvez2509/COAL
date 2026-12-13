@@ -57,7 +57,15 @@ export function TruckReport() {
   ]);
   const doExport = async () => {
     const ok = await exportCsv(`truck-report-${range.from}_${range.to}.csv`, ["Date", "Truck", "Unloading from", "Loading to", "Weight", "Expenses", "Amount"],
-      rows.map((r) => [r.date, r.truck, r.unloading_from, r.loading_to, r.weight, cats(r).map((c) => `${c.head}: ${c.amount}`).join("; "), amt(r)]));
+      [
+        ...disp.map((d) => {
+          const t = d.trip;
+          return t
+            ? [isoToDisp(t.date), t.truck, t.unloading_from, t.loading_to, t.weight, d.label, d.amount]
+            : ["", "", "", "", "", `    ${d.label}`, d.amount];
+        }),
+        ...(rows.length ? [["Total", "", "", "", tot.w, "", tot.a]] : []),
+      ]);
     if (ok) toast("Exported");
   };
   useExport(doExport);

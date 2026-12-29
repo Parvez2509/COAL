@@ -41,7 +41,12 @@ export function TruckReport() {
   const [pays, setPays] = useState<Voucher[]>([]);
   const [exps, setExps] = useState<Record<string, TripExpense[]>>({});
   const [mode, setMode] = useState<AmountMode>("rate");
-  useEffect(() => { listTrucks().then(setTrucks); listParties().then(setParties); getAmountMode().then(setMode); }, []);
+  // a saved filter whose truck/party was deleted is cleared, otherwise the report would look empty
+  useEffect(() => {
+    listTrucks().then((t) => { setTrucks(t); if (truck.id && !t.some((x) => x.id === truck.id)) setTruck({ text: "" }); });
+    listParties().then((p) => { setParties(p); if (party.id && !p.some((x) => x.id === party.id)) setParty({ text: "" }); });
+    getAmountMode().then(setMode);
+  }, []);
   useEffect(() => {
     let live = true;
     (async () => {
@@ -241,7 +246,7 @@ export function TreasuryReport() {
   const [rows, setRows] = useState<Voucher[]>([]);
   const [summary, setSummary] = useState<AccountSummary[]>([]);
   const [opening, setOpening] = useState<number | null>(null);
-  useEffect(() => { listAccounts().then(setAccounts); }, []);
+  useEffect(() => { listAccounts().then((a) => { setAccounts(a); if (acc.id && !a.some((x) => x.id === acc.id)) setAcc({ text: "" }); }); }, []);
   useEffect(() => {
     vouchersBetween(range.from, range.to, acc.id).then(setRows);
     accountsSummary(range.from, range.to).then(setSummary);

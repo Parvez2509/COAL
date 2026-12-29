@@ -174,7 +174,20 @@ export function DateInput({ value, onChange, id, nav = true, first }: { value: s
   );
 }
 
-export function Segmented<T extends string>({ value, options, onChange, nav = true }: { value: T; options: { id: T; label: string; key?: string }[]; onChange: (v: T) => void; nav?: boolean }) {
+/** `hotkeys`: each option's `key` switches it from anywhere on the page (Alt+key also works while typing). */
+export function Segmented<T extends string>({ value, options, onChange, nav = true, hotkeys = false }: { value: T; options: { id: T; label: string; key?: string }[]; onChange: (v: T) => void; nav?: boolean; hotkeys?: boolean }) {
+  useEffect(() => {
+    if (!hotkeys) return;
+    const f = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || document.querySelector(".scrim")) return;
+      const el = e.target as HTMLElement | null;
+      if (!e.altKey && el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable)) return;
+      const o = options.find((x) => x.key && x.key === e.key.toLowerCase());
+      if (o) { e.preventDefault(); onChange(o.id); }
+    };
+    window.addEventListener("keydown", f);
+    return () => window.removeEventListener("keydown", f);
+  });
   return (
     <div
       className="seg" role="radiogroup" tabIndex={0} {...(nav ? { "data-nav": true } : {})}

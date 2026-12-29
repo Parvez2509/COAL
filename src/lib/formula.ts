@@ -2,14 +2,15 @@
 export const LEGACY = { rate: "weight * freight", lump: "freight" } as const;
 
 export function evalFormula(src: string, vars: { weight: number; freight: number }): number {
-  const text = src.toLowerCase();
-  const tok = text.match(/\d+(\.\d+)?|[a-z]+|\S/g) ?? [];
+  const text = src.toLowerCase().replace(/×/g, "*").replace(/÷/g, "/");
+  const tok = text.match(/\d+\.?\d*|\.\d+|[a-z]+|\S/g) ?? [];
   let i = 0;
   const fail = (): never => { throw new Error("Formula not understood. Use weight, freight, numbers, + - * / ( ), min(), max()"); };
   const need = (t: string) => { if (tok[i++] !== t) fail(); };
   const atom = (): number => {
     const t = tok[i++] ?? fail();
     if (t === "-") return -atom();
+    if (t === "+") return atom();
     if (t === "(") { const v = sum(); need(")"); return v; }
     if (t === "weight" || t === "freight") return vars[t];
     if (t === "min" || t === "max") {
@@ -19,7 +20,7 @@ export function evalFormula(src: string, vars: { weight: number; freight: number
       need(")");
       return Math[t](...a);
     }
-    return /^\d/.test(t) ? Number(t) : fail();
+    return /^[\d.]/.test(t) ? Number(t) : fail();
   };
   const product = (): number => {
     let v = atom();
@@ -32,6 +33,6 @@ export function evalFormula(src: string, vars: { weight: number; freight: number
     return v;
   };
   const v = sum();
-  if (i < tok.length) fail();
+  if (i < tok.length || !isFinite(v)) fail();
   return v;
 }

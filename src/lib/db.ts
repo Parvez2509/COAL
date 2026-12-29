@@ -13,10 +13,10 @@ export const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS
 /** Synced columns per table (the local-only `dirty` flag is added separately). */
 export const TABLES = {
   rules: ["id", "name", "formula", "active", "is_default", "created_at", "updated_at", "deleted"],
-  parties: ["id", "name", "address", "created_at", "updated_at", "deleted"],
+  parties: ["id", "name", "address", "opening", "created_at", "updated_at", "deleted"],
   trucks: ["id", "number", "driver", "created_at", "updated_at", "deleted"],
   accounts: ["id", "name", "opening", "created_at", "updated_at", "deleted"],
-  expense_heads: ["id", "name", "created_at", "updated_at", "deleted"],
+  expense_heads: ["id", "name", "billable", "created_at", "updated_at", "deleted"],
   trips: [
     "id", "date", "party_id", "truck_id", "driver", "weight", "freight",
     "extra_expense", "loading_to", "unloading_from", "formula", "created_at", "updated_at", "deleted",
@@ -91,6 +91,7 @@ async function init(): Promise<Db> {
   }
   await migrateExpenses(db);
   await migrateRules(db);
+  await migrateCols(db);
   return db;
 }
 
@@ -114,6 +115,15 @@ async function migrateExpenses(db: Db) {
 }
 
 /** Adds the two built-in rules and stamps existing trips with the formula they were using. */
+/** Party opening balance (+Dr / −Cr) and "billable to party" flag on expense heads. */
+async function migrateCols(db: Db) {
+  const add = async (t: string, c: string, ddl: string) => {
+    if (!(await db.select(`PRAGMA table_info(${t})`)).some((x) => x.name === c)) await db.execute(`ALTER TABLE ${t} ADD COLUMN ${c} ${ddl}`);
+  };
+  await add("parties", "opening", "REAL DEFAULT 0");
+  await add("expense_heads", "billable", "INTEGER DEFAULT 0");
+}
+
 async function migrateRules(db: Db) {
   const cols = await db.select("PRAGMA table_info(trips)");
   if (!cols.some((c) => c.name === "formula")) await db.execute("ALTER TABLE trips ADD COLUMN formula TEXT");

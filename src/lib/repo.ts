@@ -57,14 +57,14 @@ export async function setDefaultRule(id: string) {
 }
 
 // ---------- masters ----------
-export type Party = { id: string; name: string; address: string };
+export type Party = { id: string; name: string; address: string; opening: number };
 export type Truck = { id: string; number: string; driver: string };
 export type Account = { id: string; name: string; opening: number };
 
 export async function listParties(): Promise<Party[]> {
   const d = await openDb();
   return (await d.select(
-    "SELECT id,name,COALESCE(address,'') AS address FROM parties WHERE deleted=0 ORDER BY name COLLATE NOCASE",
+    "SELECT id,name,COALESCE(address,'') AS address,COALESCE(opening,0) AS opening FROM parties WHERE deleted=0 ORDER BY name COLLATE NOCASE",
   )) as Party[];
 }
 export async function listTrucks(): Promise<Truck[]> {
@@ -78,16 +78,21 @@ export async function listAccounts(): Promise<Account[]> {
   return (await d.select("SELECT id,name,opening FROM accounts WHERE deleted=0 ORDER BY name COLLATE NOCASE")) as Account[];
 }
 
-export type Head = { id: string; name: string };
+export type Head = { id: string; name: string; billable: number };
 export async function listHeads(): Promise<Head[]> {
   const d = await openDb();
-  return (await d.select("SELECT id,name FROM expense_heads WHERE deleted=0 ORDER BY name COLLATE NOCASE")) as Head[];
+  return (await d.select("SELECT id,name,COALESCE(billable,0) AS billable FROM expense_heads WHERE deleted=0 ORDER BY name COLLATE NOCASE")) as Head[];
 }
-export const saveHead = (h: { id?: string; name: string }) =>
-  h.id ? update("expense_heads", h.id, { name: h.name.trim() }) : insert("expense_heads", { name: h.name.trim() });
+export const saveHead = (h: { id?: string; name: string; billable?: number }) => {
+  const v = { name: h.name.trim(), billable: h.billable ? 1 : 0 };
+  return h.id ? update("expense_heads", h.id, v) : insert("expense_heads", v);
+};
 
-export const saveParty = (p: { id?: string; name: string; address: string }) =>
-  p.id ? update("parties", p.id, { name: p.name.trim(), address: p.address.trim() }) : insert("parties", { name: p.name.trim(), address: p.address.trim() });
+export const saveParty = (p: { id?: string; name: string; address: string; opening?: number }) => {
+  const v: Row = { name: p.name.trim(), address: p.address.trim() };
+  if (p.opening !== undefined) v.opening = p.opening;
+  return p.id ? update("parties", p.id, v) : insert("parties", { opening: 0, ...v });
+};
 export const saveTruck = (t: { id?: string; number: string; driver: string }) => {
   const v = { number: t.number.trim().toUpperCase(), driver: t.driver.trim() };
   return t.id ? update("trucks", t.id, v) : insert("trucks", v);
@@ -230,25 +235,61 @@ export async function accountBefore(accountId: string, from: string): Promise<nu
   return r2(((a?.opening as number) ?? 0) + (s.net as number));
 }
 
-export type RegisterRow = { id: string; name: string; address: string; trips: number; billed: number; received: number; paid: number; balance: number };
-/** balance > 0 ⇒ party owes us (Dr). billed + paid − received. */
-export async function partyRegister(asOn: string, mode: AmountMode): Promise<RegisterRow[]> {
+const P = (n: number) => Math.round(n * 100); // paise: money is summed as whole numbers, never as floats
+/** Trip expense lines whose head is flagged "bill to party" (added to the party's bill). */
+const BILL_SQL = `SELECT t.party_id,t.date,h.name AS head,te.amount FROM trip_expenses te
+  JOIN trips t ON t.id=te.trip_id AND t.deleted=0 JOIN expense_heads h ON h.id=te.head_id AND COALESCE(h.billable,0)=1
+  WHERE te.deleted=0 AND te.amount<>0`;
+
+export type RegisterRow = {
+  id: string; name: string; address: string; trips: number; opening: number; billed: number; received: number; paid: number; balance: number;
+  b0: number; b1: number; b2: number; b3: number; // outstanding by age: 0–30, 31–60, 61–90, 90+ days (oldest bills are settled first)
+};
+/** balance > 0 ⇒ party owes us (Dr) = opening + billed (freight + billable expenses) + paid out − received.
+ *  `unmapped` = the same net for entries whose party is deleted/missing (should be 0; shown as a warning). */
+export async function partyRegister(asOn: string, mode: AmountMode): Promise<{ rows: RegisterRow[]; unmapped: number }> {
   const d = await openDb();
   const parties = await listParties();
-  const trips = await d.select("SELECT party_id,weight,freight,formula FROM trips WHERE deleted=0 AND date<=?", [asOn]);
-  const vch = await d.select("SELECT party_id,kind,amount FROM vouchers WHERE deleted=0 AND date<=?", [asOn]);
-  const m = new Map<string, RegisterRow>(
-    parties.map((p) => [p.id, { id: p.id, name: p.name, address: p.address, trips: 0, billed: 0, received: 0, paid: 0, balance: 0 }]),
-  );
+  const trips = await d.select("SELECT party_id,date,weight,freight,formula FROM trips WHERE deleted=0 AND date<=?", [asOn]);
+  const bill = await d.select(`${BILL_SQL} AND t.date<=?`, [asOn]);
+  const vch = await d.select("SELECT party_id,date,kind,amount FROM vouchers WHERE deleted=0 AND date<=?", [asOn]);
+  type Acc = { r: RegisterRow; bills: { date: string; amt: number }[]; credit: number; bl: number; rc: number; pd: number };
+  const m = new Map<string, Acc>(parties.map((p) => [p.id, {
+    r: { id: p.id, name: p.name, address: p.address, trips: 0, opening: p.opening, billed: 0, received: 0, paid: 0, balance: 0, b0: 0, b1: 0, b2: 0, b3: 0 },
+    bills: p.opening > 0 ? [{ date: "0000-00-00", amt: P(p.opening) }] : [], credit: p.opening < 0 ? P(-p.opening) : 0, bl: 0, rc: 0, pd: 0,
+  }]));
+  let unmapped = 0;
+  const debit = (pid: string, date: string, amt: number, kind: "bl" | "pd") => {
+    const a = m.get(pid);
+    if (!a) { unmapped += amt; return; }
+    a[kind] += amt;
+    if (amt >= 0) a.bills.push({ date, amt }); else a.credit -= amt;
+  };
   for (const t of trips) {
-    const r = m.get(t.party_id as string);
-    if (r) { r.trips++; r.billed += tripAmount(t as any, mode); }
+    const a = m.get(t.party_id as string);
+    if (a) a.r.trips++;
+    debit(t.party_id as string, t.date as string, P(tripAmount(t as any, mode)), "bl");
   }
+  for (const b of bill) debit(b.party_id as string, b.date as string, P(b.amount as number), "bl");
   for (const v of vch) {
-    const r = m.get(v.party_id as string);
-    if (r) { if (v.kind === "receipt") r.received += v.amount as number; else r.paid += v.amount as number; }
+    const amt = P(v.amount as number);
+    if (v.kind === "receipt") { const a = m.get(v.party_id as string); if (a) { a.rc += amt; a.credit += amt; } else unmapped -= amt; }
+    else debit(v.party_id as string, v.date as string, amt, "pd");
   }
-  return [...m.values()].map((r) => ({ ...r, billed: r2(r.billed), received: r2(r.received), paid: r2(r.paid), balance: r2(r.billed + r.paid - r.received) }));
+  const now = Date.parse(asOn);
+  const rows = [...m.values()].map(({ r, bills, credit, bl, rc, pd }) => {
+    let c = credit;
+    for (const b of bills.sort((x, y) => x.date.localeCompare(y.date))) { // FIFO: receipts settle the oldest bills first
+      const use = Math.min(c, b.amt); c -= use;
+      const left = b.amt - use;
+      if (!left) continue;
+      const age = b.date === "0000-00-00" ? 9999 : Math.floor((now - Date.parse(b.date)) / 864e5);
+      r[age <= 30 ? "b0" : age <= 60 ? "b1" : age <= 90 ? "b2" : "b3"] += left;
+    }
+    const k = (n: number) => n / 100;
+    return { ...r, billed: k(bl), received: k(rc), paid: k(pd), balance: k(P(r.opening) + bl + pd - rc), b0: k(r.b0), b1: k(r.b1), b2: k(r.b2), b3: k(r.b3) };
+  });
+  return { rows, unmapped: unmapped / 100 };
 }
 
 export type LedgerLine = { date: string; ref: string; detail: string; debit: number; credit: number; balance: number };
@@ -256,8 +297,13 @@ export async function partyStatement(partyId: string, asOn: string, mode: Amount
   const d = await openDb();
   const trips = (await d.select(`${TRIP_SQL} AND t.party_id=? AND t.date<=?`, [partyId, asOn])) as Trip[];
   const vch = (await d.select(`${VCH_SQL} AND v.party_id=? AND v.date<=?`, [partyId, asOn])) as Voucher[];
+  const bill = await d.select(`${BILL_SQL} AND t.party_id=? AND t.date<=?`, [partyId, asOn]);
+  const [p] = await d.select("SELECT COALESCE(opening,0) AS o FROM parties WHERE id=?", [partyId]);
+  const o = (p?.o as number) ?? 0;
   const lines = [
+    ...(o ? [{ date: "", ref: "Opening", detail: "Opening balance", debit: o > 0 ? o : 0, credit: o < 0 ? -o : 0 }] : []),
     ...trips.map((t) => ({ date: t.date, ref: "Trip", detail: [t.truck, t.weight ? `${t.weight} t` : ""].filter(Boolean).join(" · "), debit: tripAmount(t, mode), credit: 0 })),
+    ...bill.map((b) => ({ date: b.date as string, ref: "Expense", detail: b.head as string, debit: b.amount as number, credit: 0 })),
     ...vch.map((v) => ({
       date: v.date, ref: v.kind === "receipt" ? "Receipt" : "Payment",
       detail: [v.account, v.truck, v.narration].filter(Boolean).join(" · "),
@@ -265,5 +311,17 @@ export async function partyStatement(partyId: string, asOn: string, mode: Amount
     })),
   ].sort((a, b) => a.date.localeCompare(b.date));
   let bal = 0;
-  return lines.map((l) => ({ ...l, balance: (bal = r2(bal + l.debit - l.credit)) }));
+  return lines.map((l) => ({ ...l, balance: (bal += P(l.debit) - P(l.credit)) / 100 }));
+}
+
+export type AccountSummary = { id: string; name: string; opening: number; receipts: number; payments: number; closing: number };
+/** Every treasury account: opening before `from`, receipts, payments and closing for the range. */
+export async function accountsSummary(from: string, to: string): Promise<AccountSummary[]> {
+  const d = await openDb();
+  const tot = await d.select("SELECT account_id,kind,SUM(amount) AS s FROM vouchers WHERE deleted=0 AND date BETWEEN ? AND ? GROUP BY account_id,kind", [from, to]);
+  const get = (id: string, k: string) => (tot.find((x) => x.account_id === id && x.kind === k)?.s as number) ?? 0;
+  return Promise.all((await listAccounts()).map(async (a) => {
+    const opening = await accountBefore(a.id, from), receipts = r2(get(a.id, "receipt")), payments = r2(get(a.id, "payment"));
+    return { id: a.id, name: a.name, opening, receipts, payments, closing: r2(opening + receipts - payments) };
+  }));
 }

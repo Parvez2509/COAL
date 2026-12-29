@@ -61,14 +61,15 @@ export default function TripEntry() {
   const formula = f.formula || defRule?.formula || "";
   const amount = tripAmount({ weight: num(f.weight), freight: num(f.freight), formula }, mode);
   const expTotal = r2(lines.reduce((n, l) => n + num(f.amounts[l.key] ?? ""), 0));
-  const total = r2(amount + expTotal); // freight + the other expenses entered below
+  const net = r2(amount - expTotal); // freight amount − expenses entered below
   // recent-trips table: each trip followed by its expense categories (freight, each head, any un-itemised remainder)
-  const tripTotal = (t: Trip) => r2(t.freight + t.extra_expense);
+  const fAmt = (t: Trip) => tripAmount(t, mode); // weight × rate (or the trip's saved formula)
+  const tripTotal = (t: Trip) => r2(fAmt(t) - t.extra_expense); // net
   const disp: TDisp[] = rows.flatMap((t) => {
     const ls = (exps[t.id] ?? []).filter((e) => e.amount).map((e) => ({ id: e.id, head: e.head || "(no head)", amount: e.amount }));
     const rest = r2(t.extra_expense - r2(ls.reduce((n, l) => n + l.amount, 0)));
-    const cats = [...(t.freight ? [{ id: "f" + t.id, head: "Freight", amount: t.freight }] : []), ...ls, ...(rest ? [{ id: "u" + t.id, head: "(unitemised)", amount: rest }] : [])];
-    return [{ id: "t" + t.id, kind: "trip" as const, trip: t, label: "Trip total", amount: tripTotal(t) }, ...cats.map((c) => ({ id: "e" + c.id, kind: "exp" as const, trip: t, label: c.head, amount: c.amount }))];
+    const cats = [...(fAmt(t) ? [{ id: "f" + t.id, head: "Freight", amount: fAmt(t) }] : []), ...ls, ...(rest ? [{ id: "u" + t.id, head: "(unitemised)", amount: rest }] : [])];
+    return [{ id: "t" + t.id, kind: "trip" as const, trip: t, label: "Trip net (freight − expenses)", amount: tripTotal(t) }, ...cats.map((c) => ({ id: "e" + c.id, kind: "exp" as const, trip: t, label: c.head, amount: c.amount }))];
   });
   const setAmount = (key: string, v: string) => setF((s) => ({ ...s, amounts: { ...s.amounts, [key]: v } }));
   // focus is applied in a layout effect, i.e. before the browser handles the next keystroke
@@ -217,8 +218,8 @@ export default function TripEntry() {
             )}
           </div>
           <div className="calc total" style={{ gridColumn: "span 4" }}>
-            <span><em>Total</em></span>
-            <b className="mono">{fmtMoney(total)}</b>
+            <span><em>Freight {fmtMoney(amount)} − Expenses {fmtMoney(expTotal)} = Net</em></span>
+            <b className="mono">{fmtMoney(net)}</b>
           </div>
         </div>
         <div className="form-f">

@@ -6,7 +6,7 @@ import Upload from "../ui/Upload";
 import { DataTable } from "../ui/DataTable";
 
 type Tab = "parties" | "trucks" | "accounts" | "heads";
-type Draft = { id?: string; a: string; b: string };
+type Draft = { id?: string; a: string; b: string; c?: string };
 
 export default function Masters() {
   const toast = useToast();
@@ -28,14 +28,15 @@ export default function Masters() {
   });
 
   const labels = {
-    parties: ["Party name", "Address"], trucks: ["Truck number", "Default driver"], accounts: ["Account name", "Opening balance (₹)"], heads: ["Expense head", ""],
+    parties: ["Party name", "Address"], // + opening (draft.c)
+    trucks: ["Truck number", "Default driver"], accounts: ["Account name", "Opening balance (₹)"], heads: ["Expense head", ""],
   }[tab];
   const commit = async () => {
     if (!draft) return;
     if (!draft.a.trim()) { toast(`${labels[0]} is required`, "err"); return; }
-    if (tab === "parties") await saveParty({ id: draft.id, name: draft.a, address: draft.b });
+    if (tab === "parties") await saveParty({ id: draft.id, name: draft.a, address: draft.b, opening: num(draft.c) });
     if (tab === "trucks") await saveTruck({ id: draft.id, number: draft.a, driver: draft.b });
-    if (tab === "heads") await saveHead({ id: draft.id, name: draft.a });
+    if (tab === "heads") await saveHead({ id: draft.id, name: draft.a, billable: draft.c === "1" ? 1 : 0 });
     if (tab === "accounts") await saveAccount({ id: draft.id, name: draft.a, opening: num(draft.b) });
     setDraft(null); toast("Saved"); load();
   };
@@ -55,8 +56,8 @@ export default function Masters() {
 
       {tab === "parties" && (
         <DataTable<Party> rows={parties} maxH="calc(100vh - 230px)" empty="No parties — they are also created from Trip entry"
-          onOpen={(r) => setDraft({ id: r.id, a: r.name, b: r.address })} onDelete={(r) => setDel({ id: r.id, name: r.name })}
-          cols={[{ key: "name", label: "Party" }, { key: "address", label: "Address", muted: true }]} />
+          onOpen={(r) => setDraft({ id: r.id, a: r.name, b: r.address, c: r.opening ? fmtDec(r.opening, 2) : "" })} onDelete={(r) => setDel({ id: r.id, name: r.name })}
+          cols={[{ key: "name", label: "Party" }, { key: "address", label: "Address", muted: true }, { key: "opening", label: "Opening (+Dr / −Cr)", align: "right", mono: true, render: (r) => (r.opening ? fmtMoney(r.opening) : "") }]} />
       )}
       {tab === "trucks" && (
         <DataTable<Truck> rows={trucks} maxH="calc(100vh - 230px)" empty="No trucks yet"
@@ -70,8 +71,8 @@ export default function Masters() {
       )}
       {tab === "heads" && (
         <DataTable<Head> rows={heads} maxH="calc(100vh - 230px)" empty="No expense heads yet — press N to add Diesel, Toll, …"
-          onOpen={(r) => setDraft({ id: r.id, a: r.name, b: "" })} onDelete={(r) => setDel({ id: r.id, name: r.name })}
-          cols={[{ key: "name", label: "Expense head" }]} />
+          onOpen={(r) => setDraft({ id: r.id, a: r.name, b: "", c: r.billable ? "1" : "0" })} onDelete={(r) => setDel({ id: r.id, name: r.name })}
+          cols={[{ key: "name", label: "Expense head" }, { key: "billable", label: "Billed to party", render: (r) => (r.billable ? "Yes" : "") }]} />
       )}
 
       {draft && (
@@ -81,6 +82,8 @@ export default function Masters() {
             {tab !== "heads" && <Field label={labels[1]}>
               {tab === "accounts" ? <Num value={draft.b} onChange={(b) => setDraft({ ...draft, b })} /> : <Text value={draft.b} onChange={(b) => setDraft({ ...draft, b })} />}
             </Field>}
+            {tab === "parties" && <Field label="Opening balance (₹)" hint="+ party owes you · − you owe party"><Num value={draft.c ?? ""} onChange={(c) => setDraft({ ...draft, c })} /></Field>}
+            {tab === "heads" && <label className="chk" style={{ display: "flex", gap: 8, alignItems: "center" }}><input type="checkbox" checked={draft.c === "1"} onChange={(e) => setDraft({ ...draft, c: e.target.checked ? "1" : "0" })} /> Bill this expense to the party</label>}
           </div>
           <div className="modal-f"><Btn onClick={() => setDraft(null)}>Cancel <Kbd>Esc</Kbd></Btn><Btn variant="primary" onClick={commit}>Save <Kbd>Enter</Kbd></Btn></div>
         </Modal>

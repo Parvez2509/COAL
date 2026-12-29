@@ -99,6 +99,8 @@ create table if not exists public.rules (
   server_ts   timestamptz not null default clock_timestamp()
 );
 alter table public.trips add column if not exists formula text;
+alter table public.parties add column if not exists opening numeric default 0;
+alter table public.expense_heads add column if not exists billable smallint default 0;
 
 create or replace function public.haul_touch_server_ts()
 returns trigger language plpgsql as $$

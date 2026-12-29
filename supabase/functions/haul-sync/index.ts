@@ -6,10 +6,10 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 
 const COLS: Record<string, string[]> = {
   rules: ["id", "name", "formula", "active", "is_default", "created_at", "updated_at", "deleted"],
-  parties: ["id", "name", "address", "created_at", "updated_at", "deleted"],
+  parties: ["id", "name", "address", "opening", "created_at", "updated_at", "deleted"],
   trucks: ["id", "number", "driver", "created_at", "updated_at", "deleted"],
   accounts: ["id", "name", "opening", "created_at", "updated_at", "deleted"],
-  expense_heads: ["id", "name", "created_at", "updated_at", "deleted"],
+  expense_heads: ["id", "name", "billable", "created_at", "updated_at", "deleted"],
   trip_expenses: ["id", "trip_id", "head_id", "amount", "created_at", "updated_at", "deleted"],
   trips: ["id", "date", "party_id", "truck_id", "driver", "weight", "freight", "extra_expense", "loading_to", "unloading_from", "formula", "created_at", "updated_at", "deleted"],
   vouchers: ["id", "date", "kind", "party_id", "account_id", "truck_id", "amount", "narration", "created_at", "updated_at", "deleted"],
